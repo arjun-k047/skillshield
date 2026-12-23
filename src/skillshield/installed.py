@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from skillshield.archives import archive_kind
+from skillshield.archives import archive_kind, has_archive_extension
 from skillshield.models import BatchScanReport, SkillScanResult, missing_source_note
 from skillshield.rules import _escape_control_characters as shown
 from skillshield.scanner import (
@@ -782,7 +782,11 @@ def scan_installed(
                 # An archive's extension can be on a link to it, as with compiled Python.
                 archive = ""
                 if not is_compiled and (
-                    exts is SKILL_EXTENSIONS or entry_ext in exts or resolved_ext in exts
+                    exts is SKILL_EXTENSIONS
+                    or has_archive_extension(entry_path.name, exts)
+                    or has_archive_extension(resolved_path.name, exts)
+                    or _is_agent_rule_file(entry_path)
+                    or _is_agent_rule_file(resolved_path)
                 ):
                     archive = archive_kind(entry_path.name) or archive_kind(resolved_path.name)
                 rel = entry_path.relative_to(skill_root)

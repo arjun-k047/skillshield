@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PurePosixPath
 
 from skillshield.archives import (
+    has_archive_extension,
     is_archive,
     is_archive_in,
     is_office_text,
@@ -1881,8 +1882,17 @@ class SkillScanner:
             for p in all_files
             if skipped_folders[p] is None
             and (
-                is_archive_in(p, base)
-                if is_archive(p.name) and (extensions is None or p.suffix.lower() in exts)
+                # Wherever an archive is selected from, scan_file opens it, so one outside the
+                # folder is left out before any other reason to select it counts.
+                (
+                    is_archive_in(p, base)
+                    and (
+                        extensions is None
+                        or has_archive_extension(p.name, exts)
+                        or _is_agent_rule_file(p)
+                    )
+                )
+                if is_archive(p.name)
                 else p.suffix.lower() in exts
                 or _is_agent_rule_file(p)
                 or _is_tool_listing_file(p)

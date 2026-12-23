@@ -74,13 +74,14 @@ class _Budget:
             raise _LimitReached(f"it unpacks to more than {MAX_ARCHIVE_BYTES // 1024**2} MB")
 
     def read(self, stream: IO[bytes]) -> bytes:
+        self.charge(0)  # stops here if a failed read used up the budget
         chunks = []
         while True:
             try:
                 chunk = stream.read(_CHUNK_BYTES)
             except _READ_ERRORS:
-                # The chunk was unpacked before its checksum failed. The next charge stops the
-                # read if this was the last of the budget, so the error is still reported.
+                # The chunk was unpacked before its checksum failed. The next read
+                # stops if this was the last of the budget, so the error is still reported.
                 self._left -= _CHUNK_BYTES
                 raise
             if not chunk:
@@ -126,6 +127,14 @@ def archive_kind(name: str) -> str:
 def is_archive(name: str) -> bool:
     """Whether a file name has an extension that is opened as an archive."""
     return bool(archive_kind(name))
+
+
+def has_archive_extension(name: str, extensions: set[str]) -> bool:
+    """Whether an extension filter names this archive's extension, ".tar.gz" included."""
+    lowered = name.lower()
+    return PurePosixPath(lowered).suffix in extensions or (
+        ".tar.gz" in extensions and lowered.endswith(".tar.gz")
+    )
 
 
 def is_archive_in(path: Path, folder: Path) -> bool:
@@ -264,7 +273,7 @@ def read_archive(data: bytes, name: str) -> ArchiveContents:
 
 # Where a reader sees a new line or a gap, so the words on each side are not joined.
 _LINE_END = re.compile(r"(?=</(?:\w+:)?(?:p|si|c|row|tr)>|<(?:\w+:)?(?:br|cr)\b)")
-_TAB = re.compile(r"(?=<(?:\w+:)?tab\b)")
+_TAB = re.compile(r"(?=<(?:\w+:)?p?tab\b)")
 _MARKUP = re.compile(r"<[^<]*")
 _QUOTED_OR_END = re.compile(r"\"[^\"]*\"|'[^']*'|>")
 _COMMENT_OR_CDATA = re.compile(r"<!--|<!\[CDATA\[")
