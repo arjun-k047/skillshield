@@ -30,6 +30,7 @@ import re
 import sys
 from pathlib import Path
 
+from skillshield.archives import is_archive
 from skillshield.models import BatchScanReport, SkillScanResult, missing_source_note
 from skillshield.rules import Severity, _escape_control_characters
 from skillshield.sarif import report_to_sarif
@@ -108,6 +109,7 @@ def _is_scanned(path: Path, root: Path) -> bool:
         or _is_agent_rule_file(path)
         or _is_tool_listing_file(path)
         or _is_shebang_script(path)
+        or is_archive(path.name)
     )
 
 
@@ -120,6 +122,7 @@ def _scan_paths(
     missing: list[str] = []
     skipped: list[tuple[Path, str]] = []
     walk_error_displays: list[str] = []
+    unscanned_members: list[str] = []
     reported_walk_errors: set[Path] = set()
     scanned: set[tuple[Path, bool]] = set()
     for raw in paths:
@@ -196,8 +199,11 @@ def _scan_paths(
             # Name the file as it was submitted, not by the target of a symlink.
             display = p / f.relative_to(key) if directory else f
             result.skill_name = _display_path(display, workspace)
+            folder = result.skill_name[: -len(f.name)]
+            unscanned_members.extend(f"{folder}{member}" for member in result.unscanned_members)
             results.append(result)
     unscanned = [display for f, display in skipped if _scan_identity(f) not in scanned]
+    unscanned.extend(unscanned_members)
     unscanned.extend(walk_error_displays)
     return results, missing, list(dict.fromkeys(unscanned))
 

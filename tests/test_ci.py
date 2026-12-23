@@ -107,7 +107,7 @@ def test_sarif_lists_every_file_the_scan_skipped(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     (scripts / "setup.ps1").write_text("Write-Host hello\n", encoding="utf-8")
-    (tmp_path / "helper.zip").write_bytes(b"PK\x03\x04")
+    (tmp_path / "helper.bin").write_bytes(b"\x00\x01")
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "notes.md").write_text(RISKY, encoding="utf-8")
     (tmp_path / ".venv").mkdir()
@@ -120,7 +120,7 @@ def test_sarif_lists_every_file_the_scan_skipped(tmp_path):
         ".git/notes.md",
         ".venv/notes.md",
         ".venv/pyvenv.cfg",
-        "helper.zip",
+        "helper.bin",
     ]
     summary = (tmp_path / "summary.md").read_text()
     assert "| Unscanned files | 4 |" in summary
@@ -129,10 +129,10 @@ def test_sarif_lists_every_file_the_scan_skipped(tmp_path):
 
 def test_a_file_scanned_by_a_later_input_is_not_listed_as_skipped(tmp_path):
     (tmp_path / "SKILL.md").write_text("hello", encoding="utf-8")
-    (tmp_path / "helper.zip").write_bytes(b"PK\x03\x04")
-    results, missing, skipped = ci._scan_paths([".", "helper.zip"], tmp_path)
+    (tmp_path / "helper.bin").write_bytes(b"\x00\x01")
+    results, missing, skipped = ci._scan_paths([".", "helper.bin"], tmp_path)
     names = [r.skill_name for r in results]
-    assert names.count("helper.zip") == 1
+    assert names.count("helper.bin") == 1
     assert skipped == []
     assert missing == []
 
@@ -152,10 +152,10 @@ def test_a_compiled_file_named_twice_is_scanned_once(tmp_path):
 def test_a_parent_relative_alias_is_not_scanned_twice(tmp_path):
     (tmp_path / "SKILL.md").write_text("hello", encoding="utf-8")
     (tmp_path / "skills").mkdir()
-    (tmp_path / "helper.zip").write_bytes(b"PK\x03\x04")
-    results, missing, skipped = ci._scan_paths([".", "skills/../helper.zip"], tmp_path)
+    (tmp_path / "helper.bin").write_bytes(b"\x00\x01")
+    results, missing, skipped = ci._scan_paths([".", "skills/../helper.bin"], tmp_path)
     names = [r.skill_name for r in results]
-    assert names.count("helper.zip") == 1
+    assert names.count("helper.bin") == 1
     assert skipped == []
     assert missing == []
 
@@ -194,7 +194,7 @@ def test_a_symlinked_directory_reports_submitted_paths(tmp_path):
     real = tmp_path / "skills" / "v1"
     real.mkdir(parents=True)
     (real / "SKILL.md").write_text("hello", encoding="utf-8")
-    (real / "helper.zip").write_bytes(b"PK\x03\x04")
+    (real / "helper.bin").write_bytes(b"\x00\x01")
     current = tmp_path / "skills" / "current"
     try:
         current.symlink_to(real, target_is_directory=True)
@@ -203,7 +203,7 @@ def test_a_symlinked_directory_reports_submitted_paths(tmp_path):
     results, missing, skipped = ci._scan_paths([str(current)], tmp_path)
     assert missing == []
     assert [r.skill_name for r in results] == ["skills/current/SKILL.md"]
-    assert skipped == ["skills/current/helper.zip"]
+    assert skipped == ["skills/current/helper.bin"]
 
 
 def test_a_symlink_loop_is_reported_as_a_missing_path(tmp_path):
@@ -239,7 +239,7 @@ def test_job_summary_bounds_the_unscanned_list(tmp_path):
     (tmp_path / "SKILL.md").write_text("hello", encoding="utf-8")
     extra = 5
     for i in range(ci.MAX_UNSCANNED_LISTED + extra):
-        (tmp_path / f"payload{i}.zip").write_bytes(b"PK\x03\x04")
+        (tmp_path / f"payload{i}.bin").write_bytes(b"\x00\x01")
     ci.run(_env(tmp_path, paths="."))
     summary = (tmp_path / "summary.md").read_text()
     total = ci.MAX_UNSCANNED_LISTED + extra
@@ -250,7 +250,7 @@ def test_job_summary_bounds_the_unscanned_list(tmp_path):
 
 def test_the_bounded_unscanned_list_shows_payloads_before_tooling_dirs(tmp_path):
     (tmp_path / "SKILL.md").write_text("hello", encoding="utf-8")
-    (tmp_path / "helper.zip").write_bytes(b"PK\x03\x04")
+    (tmp_path / "helper.bin").write_bytes(b"\x00\x01")
     git = tmp_path / ".git"
     git.mkdir()
     for i in range(ci.MAX_UNSCANNED_LISTED + 5):
@@ -258,7 +258,7 @@ def test_the_bounded_unscanned_list_shows_payloads_before_tooling_dirs(tmp_path)
     ci.run(_env(tmp_path, paths="."))
     summary = (tmp_path / "summary.md").read_text()
     listed = [line for line in summary.splitlines() if line.startswith("- `")]
-    assert listed[0] == "- `helper.zip`"
+    assert listed[0] == "- `helper.bin`"
     assert f"| Unscanned files | {ci.MAX_UNSCANNED_LISTED + 6} |" in summary
     assert f"... and {ci.MAX_UNSCANNED_LISTED + 6 - ci.MAX_UNSCANNED_LISTED} more" in summary
 
@@ -269,11 +269,11 @@ def test_a_nested_tooling_directory_does_not_fill_the_unscanned_list(tmp_path):
     nested.mkdir(parents=True)
     for i in range(ci.MAX_UNSCANNED_LISTED + 5):
         (nested / f"object{i:02d}").write_text("x", encoding="utf-8")
-    (tmp_path / "skills" / "demo" / "helper.zip").write_bytes(b"PK\x03\x04")
+    (tmp_path / "skills" / "demo" / "helper.bin").write_bytes(b"\x00\x01")
     ci.run(_env(tmp_path, paths="."))
     summary = (tmp_path / "summary.md").read_text()
     listed = [line for line in summary.splitlines() if line.startswith("- `")]
-    assert listed[0] == "- `skills/demo/helper.zip`"
+    assert listed[0] == "- `skills/demo/helper.bin`"
 
 
 def test_job_summary_bounds_the_flagged_table(tmp_path):
@@ -389,17 +389,17 @@ def test_console_bounds_a_long_list_of_missing_paths(tmp_path, capsys):
 def test_a_venv_without_pyvenv_cfg_does_not_hide_its_files_from_the_summary(tmp_path):
     fake = tmp_path / "skills" / "demo" / ".venv"
     fake.mkdir(parents=True)
-    (fake / "helper.zip").write_bytes(b"PK\x03\x04")
+    (fake / "helper.bin").write_bytes(b"\x00\x01")
     git = tmp_path / ".git" / "objects"
     git.mkdir(parents=True)
     for i in range(ci.MAX_UNSCANNED_LISTED + 5):
         (git / f"object{i:02d}").write_bytes(b"x")
     unscanned = [f".git/objects/object{i:02d}" for i in range(ci.MAX_UNSCANNED_LISTED + 5)]
-    unscanned.append("skills/demo/.venv/helper.zip")
-    assert ci._in_tooling_dir("skills/demo/.venv/helper.zip", tmp_path) is False
+    unscanned.append("skills/demo/.venv/helper.bin")
+    assert ci._in_tooling_dir("skills/demo/.venv/helper.bin", tmp_path) is False
     assert ci._in_tooling_dir(".git/objects/object00", tmp_path) is True
     shown = ci._visible_unscanned(unscanned, tmp_path)
-    assert shown[0] == "skills/demo/.venv/helper.zip"
+    assert shown[0] == "skills/demo/.venv/helper.bin"
     assert len(shown) == ci.MAX_UNSCANNED_LISTED
 
 
@@ -412,7 +412,7 @@ def test_a_real_venv_is_listed_after_the_payloads(tmp_path):
 
 def test_console_does_not_promise_a_sarif_report_that_is_not_written(tmp_path, capsys):
     (tmp_path / "SKILL.md").write_text("hello", encoding="utf-8")
-    (tmp_path / "helper.zip").write_bytes(b"PK\x03\x04")
+    (tmp_path / "helper.bin").write_bytes(b"\x00\x01")
     ci.run(_env(tmp_path, paths="."))
     out = capsys.readouterr().out
     assert "::warning::SkillShield skipped 1 file(s)" in out

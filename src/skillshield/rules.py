@@ -5529,6 +5529,35 @@ RULE_COMPILED_PYTHON = Rule(
 )
 
 
+# ── SG-036: Password-protected archive (#41) ───────────────────
+
+# Reported by the scanner when it opens an archive, not by a pattern.
+RULE_ENCRYPTED_ARCHIVE = Rule(
+    id="SG-036",
+    name="Password-Protected Archive",
+    severity=Severity.HIGH,
+    description=(
+        "The skill ships an archive or Office document that needs a password, so nothing "
+        "inside can be checked. The ClawHavoc campaign hid its Windows payload this way, "
+        "in a password-protected zip with the password written in the skill "
+        "(Snyk, ClawdHub malicious campaign, February 2026)."
+    ),
+    remediation=(
+        "Ship the files unpacked, or in an archive without a password. Do not open the "
+        "archive or enter a password the skill gives you unless you trust its source."
+    ),
+    tags=[
+        "encrypted-archive",
+        "payload",
+        "evasion",
+        "owasp-asi04",
+        "owasp-ast01",
+        "owasp-ast08",
+        "owasp-mcp04",
+    ],
+)
+
+
 # ── SG-016: Certificate Checks Turned Off ──────────────────────
 
 # A command or setting that switches off TLS certificate checking for a download
@@ -10128,4 +10157,5 @@ ALL_RULES: list[Rule] = [
     RULE_SELF_PROPAGATION,
     RULE_LEAKED_CREDENTIAL_USE,
     RULE_WALLET_SECRET_REQUESTS,
+    RULE_ENCRYPTED_ARCHIVE,
 ]

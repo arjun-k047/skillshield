@@ -71,6 +71,8 @@ class SkillScanResult:
     # size limit; scan_warning says what was left out. The risk level covers what was read.
     scan_complete: bool = True
     scan_warning: str = ""
+    # Members of an archive that hold nothing the rules read, such as an image or a program.
+    unscanned_members: list[str] = field(default_factory=list)
     domains: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property

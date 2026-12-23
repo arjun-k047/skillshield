@@ -14,8 +14,9 @@ import unicodedata
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath
 
+from skillshield.archives import is_archive, is_office_text, office_text, read_archive
 from skillshield.domains import extract_domains
 from skillshield.mcp import ListingError, ToolListing, parse_listing
 from skillshield.models import BatchScanReport, Finding, SkillScanResult
@@ -24,6 +25,7 @@ from skillshield.rules import (
     _FILLER_MIN_CHARS,
     ALL_RULES,
     RULE_COMPILED_PYTHON,
+    RULE_ENCRYPTED_ARCHIVE,
     RULE_FILLER_PADDING,
     RULE_TOOL_SHADOWING,
     Rule,
@@ -186,7 +188,7 @@ def _mark_snippets_in_comments(
     return marked + snippets[_MAX_SNIPPETS_LOCATED:]
 
 
-def _is_agent_rule_file(path: Path) -> bool:
+def _is_agent_rule_file(path: PurePath) -> bool:
     if path.name in _AGENT_RULE_FILENAMES or path.name.startswith(".roorules-"):
         return True
     return any(
@@ -197,6 +199,26 @@ def _is_agent_rule_file(path: Path) -> bool:
         )
         for parent in path.parents
     )
+
+
+# How many unreadable archive members an error message names.
+_MAX_ARCHIVE_ERRORS = 5
+
+
+def _member_encoding(data: bytes) -> str:
+    return "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+
+
+def _is_text_member(path: PurePosixPath, data: bytes) -> bool:
+    """Whether a folder scan would read this archive member if it were unpacked."""
+    if path.suffix.lower() in SKILL_EXTENSIONS or _is_agent_rule_file(path):
+        return True
+    if path.suffix.lower() == ".jsonl":
+        try:
+            return parse_listing(decode_text(data), path.suffix) is not None
+        except ListingError:
+            return True
+    return not path.suffix and data.startswith(b"#!") and b"\0" not in data[:512]
 
 
 # Files that can hold an MCP tool listing. A .json file is always scanned; a .jsonl
@@ -226,7 +248,7 @@ _AGENT_SETTINGS_IN_FOLDER = {
 }
 
 
-def _is_agent_settings_file(path: Path) -> bool:
+def _is_agent_settings_file(path: PurePath) -> bool:
     return path.name in _AGENT_SETTINGS_NAMES or (path.parent.name, path.name) in (
         _AGENT_SETTINGS_IN_FOLDER
     )
@@ -1620,6 +1642,8 @@ class SkillScanner:
         p = Path(path)
         if p.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
             return self._scan_compiled_file(p)
+        if is_archive(p.name):
+            return self._scan_archive(p)
         self._log(f"  Scanning {p.name}...")
         try:
             text = _read_text(p, encoding)
@@ -1631,6 +1655,10 @@ class SkillScanner:
                 risk_level="ERROR",
                 error=str(e),
             )
+        return self._scan_file_text(text, p)
+
+    def _scan_file_text(self, text: str, p: PurePath) -> SkillScanResult:
+        """Scan the text of a file or archive member the way its path calls for."""
         listing = None
         broken = ""
         if p.suffix.lower() in LISTING_EXTENSIONS:
@@ -1661,6 +1689,99 @@ class SkillScanner:
             result.risk_level = "ERROR"
             result.error = broken
         return result
+
+    def _scan_archive(self, path: Path) -> SkillScanResult:
+        """Scan the members of an archive in memory, as one result for the archive.
+
+        Each rule gives one finding for the archive, whose snippets name the member they
+        came from, so an archive scores like a single file with the same text in it.
+        """
+        t0 = time.time()
+        name = path.name
+        self._log(f"  Scanning {name} (archive)...")
+        try:
+            contents = read_archive(path.read_bytes(), name)
+        except OSError as exc:
+            return SkillScanResult(
+                skill_name=name, findings=[], risk_score=0.0, risk_level="ERROR", error=str(exc)
+            )
+        merged: dict[str, Finding] = {}
+        domains: dict[str, dict] = {}
+        warnings = [f"{name} was not read in full: {limit}" for limit in contents.limits]
+        errors = [f"cannot read {name}: {error}" for error in contents.errors]
+        unscanned: list[str] = []
+        lines = chars = 0
+
+        def add(rule: Rule, severity: Severity, snippets: list[str]) -> None:
+            found = merged.get(rule.id)
+            if found is None:
+                found = merged[rule.id] = Finding(rule=rule, snippets=[], line_numbers=[1])
+            found.rated_severity = _highest(found.rated_severity, severity)
+            found.snippets.extend(snippets)
+
+        def add_scan_rule(rule_id: str, snippets: list[str]) -> None:
+            rule = next((r for r in self.rules if r.id == rule_id), None)
+            if snippets and rule is not None and not self._below_min_severity(rule.severity):
+                add(rule, rule.severity, snippets)
+
+        add_scan_rule(
+            RULE_ENCRYPTED_ARCHIVE.id,
+            [
+                (
+                    f"{name}!{member} (password-protected)"
+                    if member
+                    else f"{name} (password-protected)"
+                )
+                for member in contents.encrypted
+            ],
+        )
+        compiled: list[str] = []
+        for member in contents.members:
+            label = f"{name}!{member.path}"
+            inner = PurePosixPath(member.name)
+            data = member.data
+            if inner.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
+                compiled.append(label)
+                continue
+            office = is_office_text(member)
+            if not office and not _is_text_member(inner, data):
+                unscanned.append(label)
+                continue
+            text = decode_text(data, _member_encoding(data))
+            if office:
+                text = office_text(member.name, text)
+            result = self._scan_file_text(text, inner)
+            for finding in result.findings:
+                add(finding.rule, finding.severity, [f"{label}: {s}" for s in finding.snippets])
+            for domain, details in result.domains.items():
+                seen = domains.setdefault(domain, {"count": 0, "lines": [1]})
+                seen["count"] += details.get("count", 0)
+            if result.error:
+                errors.append(f"{label}: {result.error}")
+            if result.scan_warning:
+                warnings.append(f"{label}: {result.scan_warning}")
+            lines += result.line_count
+            chars += result.char_count
+        add_scan_rule(RULE_COMPILED_PYTHON.id, compiled)
+
+        findings = list(merged.values())
+        score = _compute_risk_score(findings)
+        warning = "; ".join(warnings)
+        return SkillScanResult(
+            skill_name=name,
+            findings=findings,
+            risk_score=score,
+            # An archive that cannot be read is never reported as SAFE.
+            risk_level="ERROR" if errors else _risk_level(score, findings),
+            scan_time_ms=round((time.time() - t0) * 1000, 2),
+            line_count=lines,
+            char_count=chars,
+            error="; ".join(errors[:_MAX_ARCHIVE_ERRORS]),
+            scan_complete=not warning,
+            scan_warning=warning,
+            domains=domains,
+            unscanned_members=unscanned,
+        )
 
     def _scan_compiled_file(self, path: Path, base: Path | None = None) -> SkillScanResult:
         """Report a compiled Python file as a HIGH finding.
@@ -1753,7 +1874,7 @@ class SkillScanner:
                 p.suffix.lower() in exts
                 or _is_agent_rule_file(p)
                 or _is_tool_listing_file(p)
-                or (extensions is None and _is_shebang_script(p))
+                or (extensions is None and (_is_shebang_script(p) or is_archive(p.name)))
             )
         ]
         selected_paths = set(paths)
@@ -1794,6 +1915,8 @@ class SkillScanner:
             result = self.scan_file(path)
             result.skill_name = name
             results.append(result)
+            folder = name[: -len(path.name)]
+            unscanned.extend(f"{folder}{member}" for member in result.unscanned_members)
             scanned.append((result, path))
         self.flag_shadowed_tools(scanned)
 

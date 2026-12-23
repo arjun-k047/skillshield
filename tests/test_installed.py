@@ -445,14 +445,14 @@ class TestSymlinksDedupeAndErrors:
             CLEAN_SAMPLE.read_text(encoding="utf-8"), encoding="utf-8"
         )
         (skill_dir / "payload.pyc").write_bytes(b"\x00\x00\x00\x00")
-        (skill_dir / "archive.zip").write_bytes(b"PK\x03\x04")
+        (skill_dir / "archive.bin").write_bytes(b"\x00\x01")
 
         code = _run_cli(monkeypatch, "scan", "--installed", "--no-color")
         out = capsys.readouterr().out
         assert code == 1
         assert "SG-014" in out
         assert "UNSCANNED (1)" in out
-        assert str((skill_dir / "archive.zip").resolve()) in out
+        assert str((skill_dir / "archive.bin").resolve()) in out
 
     def test_compiled_alias_over_text_target_stays_compiled(
         self, isolated_env, monkeypatch, capsys

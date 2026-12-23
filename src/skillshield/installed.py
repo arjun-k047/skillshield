@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from skillshield.archives import is_archive
 from skillshield.models import BatchScanReport, SkillScanResult, missing_source_note
 from skillshield.rules import _escape_control_characters as shown
 from skillshield.scanner import (
@@ -780,7 +781,10 @@ def scan_installed(
                     or _is_agent_rule_file(entry_path)
                     or _is_agent_rule_file(resolved_path)
                     or _is_tool_listing_file(resolved_path)
-                    or (exts is SKILL_EXTENSIONS and _is_shebang_script(resolved_path))
+                    or (
+                        exts is SKILL_EXTENSIONS
+                        and (_is_shebang_script(resolved_path) or is_archive(resolved_path.name))
+                    )
                 )
 
                 if not is_scannable and not is_compiled:
@@ -910,7 +914,11 @@ def scan_installed(
         )
         results.append(result)
 
-    unscanned = sorted(str(p) for p in chosen_unscanned if p not in chosen_files)
+    unscanned = [str(p) for p in chosen_unscanned if p not in chosen_files]
+    for result in results:
+        folder = Path(result.file_path).parent
+        unscanned.extend(str(folder / member) for member in result.unscanned_members)
+    unscanned.sort()
     skipped = sorted(set(skipped_items))
     metadata: dict[str, object] = {
         "locations": [

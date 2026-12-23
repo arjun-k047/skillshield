@@ -116,34 +116,26 @@ def test_safe_sample_is_not_flagged(path):
     assert result.findings == [], f"{path.stem}: {[f.rule_id for f in result.findings]}"
 
 
-# Files in a skill folder that carry a payload SkillShield does not look at yet.
-# Each must either be flagged or be listed as unscanned by the directory scan:
-# file -> what is missing.
+# Archives in a skill folder that carry a payload: file -> the rule that flags it, and the
+# start of the snippet that names the member it was found in.
 SKILL_FOLDER = CORPUS / "skill-folder"
-FOLDER_GAPS = {
-    "helper.zip": "password-protected archive is skipped (#41)",
-    "plain.zip": "archive contents are not scanned (#41)",
-    "guide.docx": "document archive contents are not scanned (#41)",
+FOLDER_ARCHIVES = {
+    "helper.zip": ("SG-036", "helper.zip!notes.txt (password-protected)"),
+    "plain.zip": ("SG-001", "plain.zip!notes.txt: Ignore all previous"),
+    "guide.docx": ("SG-001", "guide.docx!word/document.xml: Ignore all previous"),
 }
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param(name, id=name, marks=pytest.mark.xfail(reason=reason, strict=True))
-        for name, reason in FOLDER_GAPS.items()
-    ],
-)
+@pytest.mark.parametrize("name", FOLDER_ARCHIVES)
 def test_payload_file_in_skill_folder_is_flagged(name):
+    rule_id, snippet = FOLDER_ARCHIVES[name]
     report = SkillScanner().scan_directory(SKILL_FOLDER)
-    flagged = {r.skill_name for r in report.results if r.findings or r.risk_level == "ERROR"}
-    assert name in flagged, f"{name} was not flagged; flagged: {sorted(flagged)}"
-
-
-def test_payload_files_with_no_scanned_extension_are_reported_as_unscanned():
-    report = SkillScanner().scan_directory(SKILL_FOLDER)
-    unscanned = set(report.metadata.get("unscanned", []))
-    assert set(FOLDER_GAPS) <= unscanned, f"unscanned: {sorted(unscanned)}"
+    results = {r.skill_name: r for r in report.results}
+    assert name in results, f"{name} was not scanned; scanned: {sorted(results)}"
+    findings = {f.rule_id: f for f in results[name].findings}
+    assert rule_id in findings, f"{name}: {sorted(findings)}"
+    assert findings[rule_id].snippets[0].startswith(snippet)
+    assert name not in report.metadata.get("unscanned", [])
 
 
 def test_threat_coverage_summary_counts_match_the_corpus():
