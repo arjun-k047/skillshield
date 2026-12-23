@@ -106,6 +106,7 @@ def lock_skill(
     exclude: tuple[int, int] | None = None,
     *,
     allow_incomplete_domains: bool = False,
+    incomplete: list[str] | None = None,
 ) -> dict:
     """The lock entry for one skill: a hash of each file and the skill's risk level.
 
@@ -113,7 +114,8 @@ def lock_skill(
     scanner reads wherever it sits. Symbolic links are recorded by where they
     point, and linked directories are not walked. exclude is the (device, inode)
     of the lock file, left out when it sits inside the skill. The risk level comes
-    from scanning the recorded files, and the files they link to, as scan does.
+    from scanning the recorded files, and the files they link to, as scan does. What a
+    scan limit left out is added to incomplete.
     """
     files: dict[str, str] = {}
     scanned = []
@@ -166,6 +168,8 @@ def lock_skill(
             f"incomplete domain inventory for {', '.join(incomplete_domains)}: "
             f"{_LISTING_URL_DECODE_WARNING}"
         )
+    if incomplete is not None:
+        incomplete += [f"{p}: {r.scan_warning}" for p, r in zip(scanned, results) if r.scan_warning]
     domains = sorted(
         {domain for r, allow in zip(results, in_root) if allow for domain in r.domains}
     )
@@ -181,6 +185,7 @@ def build_lock(
     folders: frozenset[Path] = frozenset(),
     *,
     allow_incomplete_domains: bool = False,
+    incomplete: list[str] | None = None,
 ) -> dict:
     """The lock for the given skills, with paths relative to the lock file.
 
@@ -203,7 +208,11 @@ def build_lock(
         except ValueError as exc:  # Windows: the skill and the lock file are on different drives
             raise LockError(f"{skill} and {lock_file} must be on the same drive") from exc
         entries[key] = lock_skill(
-            skill, scanner, exclude, allow_incomplete_domains=allow_incomplete_domains
+            skill,
+            scanner,
+            exclude,
+            allow_incomplete_domains=allow_incomplete_domains,
+            incomplete=incomplete,
         )
         if skill in folders:
             entries[key]["folder"] = True

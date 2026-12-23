@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from skillshield.archives import is_archive
+from skillshield.archives import archive_kind
 from skillshield.models import BatchScanReport, SkillScanResult, missing_source_note
 from skillshield.rules import _escape_control_characters as shown
 from skillshield.scanner import (
@@ -138,7 +138,9 @@ class _CandidateFile:
     entry_suffix: str
     resolved_path: Path
     is_compiled: bool
-    priority: tuple[bool, bool, bool, int, int, int]
+    # How the file is read as an archive, or ""; from the link's own name when it has one.
+    archive: str
+    priority: tuple[bool, bool, int, int, int]
 
 
 @dataclass
@@ -697,7 +699,8 @@ def scan_installed(
     exts = extensions or SKILL_EXTENSIONS
     locations = discover_locations(home=home, cwd=cwd)
 
-    chosen_files: dict[Path, _CandidateFile] = {}
+    # One file is scanned once for each way its names say to read it.
+    chosen_files: dict[tuple[Path, str], _CandidateFile] = {}
     chosen_unscanned: set[Path] = set()
     discovery_errors: list[_DiscoveryError] = []
     skipped_items: list[str] = []
@@ -717,10 +720,10 @@ def scan_installed(
                 )
             if is_file:
                 resolved = _resolve_path(loc.path)
-                priority = (False, False, not loc.path.is_symlink(), loc.scope_rank, 0, -loc_idx)
-                existing = chosen_files.get(resolved)
+                priority = (False, not loc.path.is_symlink(), loc.scope_rank, 0, -loc_idx)
+                existing = chosen_files.get((resolved, ""))
                 if existing is None or priority > existing.priority:
-                    chosen_files[resolved] = _CandidateFile(
+                    chosen_files[resolved, ""] = _CandidateFile(
                         location_index=loc_idx,
                         location=loc,
                         skill_root=loc.path.parent,
@@ -729,6 +732,7 @@ def scan_installed(
                         entry_suffix=loc.path.suffix.lower(),
                         resolved_path=resolved,
                         is_compiled=False,
+                        archive="",
                         priority=priority,
                     )
             continue
@@ -776,9 +780,18 @@ def scan_installed(
                     or resolved_ext in COMPILED_PYTHON_EXTENSIONS
                 )
                 # An archive's extension can be on a link to it, as with compiled Python.
-                archive = exts is SKILL_EXTENSIONS and (
-                    is_archive(entry_path.name) or is_archive(resolved_path.name)
-                )
+                archive = ""
+                if not is_compiled and (
+                    exts is SKILL_EXTENSIONS or entry_ext in exts or resolved_ext in exts
+                ):
+                    archive = archive_kind(entry_path.name) or archive_kind(resolved_path.name)
+                rel = entry_path.relative_to(skill_root)
+                if archive:
+                    # As with a linked directory, one outside the skill's folder is not opened.
+                    skill_folder = skill_root / rel.parts[0] if len(rel.parts) > 1 else skill_root
+                    if not resolved_path.is_relative_to(_resolve_path(skill_folder)):
+                        chosen_unscanned.add(entry_path)
+                        continue
                 is_scannable = not is_compiled and (
                     archive
                     or entry_ext in exts
@@ -793,7 +806,6 @@ def scan_installed(
                     chosen_unscanned.add(resolved_path)
                     continue
 
-                rel = entry_path.relative_to(skill_root)
                 if loc.is_instructions:
                     # Each instruction file stands alone, named by where it lives.
                     skill_name = f"{loc.display}/{rel.as_posix()}"
@@ -801,15 +813,14 @@ def scan_installed(
                     skill_name = rel.parts[0] if len(rel.parts) > 1 else rel.name
                 priority = (
                     is_compiled,
-                    archive,
                     not via_symlink,
                     loc.scope_rank,
                     len(skill_root.parts),
                     -loc_idx,
                 )
-                existing = chosen_files.get(resolved_path)
+                existing = chosen_files.get((resolved_path, archive))
                 if existing is None or priority > existing.priority:
-                    chosen_files[resolved_path] = _CandidateFile(
+                    chosen_files[resolved_path, archive] = _CandidateFile(
                         location_index=loc_idx,
                         location=loc,
                         skill_root=skill_root,
@@ -818,13 +829,19 @@ def scan_installed(
                         entry_suffix=entry_ext,
                         resolved_path=resolved_path,
                         is_compiled=is_compiled,
+                        archive=archive,
                         priority=priority,
                     )
 
     # Order deterministically by location order, skill name, and resolved path.
     ordered = sorted(
         chosen_files.values(),
-        key=lambda item: (item.location_index, item.skill_name, str(item.resolved_path)),
+        key=lambda item: (
+            item.location_index,
+            item.skill_name,
+            str(item.resolved_path),
+            item.archive,
+        ),
     )
 
     skills_per_location: dict[int, set[tuple[str, str]]] = {}
@@ -859,7 +876,7 @@ def scan_installed(
                 if item.entry_suffix in COMPILED_PYTHON_EXTENSIONS
                 else item.resolved_path
             )
-        elif is_archive(item.entry_path.name) and not is_archive(item.resolved_path.name):
+        elif item.archive != archive_kind(item.resolved_path.name):
             scan_target = item.entry_path
         else:
             scan_target = item.resolved_path
@@ -919,7 +936,8 @@ def scan_installed(
         )
         results.append(result)
 
-    unscanned = [str(p) for p in chosen_unscanned if p not in chosen_files]
+    chosen_paths = {path for path, _ in chosen_files}
+    unscanned = [str(p) for p in chosen_unscanned if p not in chosen_paths]
     for result in results:
         folder = Path(result.file_path).parent
         unscanned.extend(str(folder / member) for member in result.unscanned_members)

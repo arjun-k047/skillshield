@@ -672,7 +672,8 @@ def cmd_lock(args) -> int:
             previous = read_lock(lock_file)
         except LockError:
             previous = None
-        new_lock = build_lock(skills, lock_file, folders)
+        incomplete: list[str] = []
+        new_lock = build_lock(skills, lock_file, folders, incomplete=incomplete)
         domain_changes = diff_lock_domains(previous, new_lock)
         write_lock(new_lock, lock_file)
     except (LockError, OSError) as exc:
@@ -684,6 +685,9 @@ def cmd_lock(args) -> int:
         print(f"Locked the folder {shown(args.target)} in {lock_file}")
     else:
         print(f"Locked {len(skills)} skill(s) in {lock_file}")
+    for warning in incomplete:
+        # The hashes are complete, but the risk level and domains cover only what was read.
+        print(f"  Warning (incomplete scan): {shown(warning)}")
     for skill_key, diff in domain_changes.items():
         safe_skill = shown(skill_key)
         if diff["added"]:

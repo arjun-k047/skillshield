@@ -30,7 +30,7 @@ import re
 import sys
 from pathlib import Path
 
-from skillshield.archives import is_archive
+from skillshield.archives import archive_kind, is_archive, is_archive_in
 from skillshield.models import BatchScanReport, SkillScanResult, missing_source_note
 from skillshield.rules import Severity, _escape_control_characters
 from skillshield.sarif import report_to_sarif
@@ -89,7 +89,7 @@ def _scan_identity(path: Path) -> tuple[Path, str]:
     """Identity for deduplication: resolved target plus how the file is scanned."""
     if path.suffix.lower() in COMPILED_PYTHON_EXTENSIONS:
         return (_normalised(path), "compiled")
-    return (_normalised(path), "archive" if is_archive(path.name) else "text")
+    return (_normalised(path), archive_kind(path.name))
 
 
 def _is_scanned(path: Path, root: Path) -> bool:
@@ -106,12 +106,13 @@ def _is_scanned(path: Path, root: Path) -> bool:
         current = current / part
         if _dir_is_skipped(current):
             return False
+    if is_archive(path.name):
+        return is_archive_in(path, root)
     return (
         suffix in SKILL_EXTENSIONS
         or _is_agent_rule_file(path)
         or _is_tool_listing_file(path)
         or _is_shebang_script(path)
-        or is_archive(path.name)
     )
 
 

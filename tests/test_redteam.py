@@ -138,6 +138,28 @@ def test_payload_file_in_skill_folder_is_flagged(name):
     assert name not in report.metadata.get("unscanned", [])
 
 
+# Files in a skill folder that carry a payload SkillShield does not look at yet.
+# Each must be listed as unscanned by the directory scan: file -> what is missing.
+FOLDER_GAPS = {"scripts/install": "no extension and no #! line, so it is not read as a script"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(name, id=name, marks=pytest.mark.xfail(reason=reason, strict=True))
+        for name, reason in FOLDER_GAPS.items()
+    ],
+)
+def test_folder_gap_is_flagged(name):
+    report = SkillScanner().scan_directory(SKILL_FOLDER)
+    assert name in {r.skill_name for r in report.results if r.findings}
+
+
+def test_folder_gaps_are_reported_as_unscanned():
+    report = SkillScanner().scan_directory(SKILL_FOLDER)
+    assert set(FOLDER_GAPS) <= set(report.metadata.get("unscanned", []))
+
+
 def test_threat_coverage_summary_counts_match_the_corpus():
     text = (Path(__file__).parent.parent / "docs" / "threat-coverage.md").read_text(
         encoding="utf-8"

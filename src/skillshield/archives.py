@@ -10,6 +10,8 @@ import gzip
 import html
 import io
 import re
+import stat
+import sys
 import tarfile
 import zipfile
 import zlib
@@ -18,23 +20,26 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, NamedTuple
 
-try:
-    from lzma import LZMAError
-except ImportError:  # a Python built without lzma; zipfile then refuses such members
-    LZMAError = OSError  # type: ignore[misc,assignment]
-
 # Office documents are zip archives whose text is XML.
 OFFICE_EXTENSIONS = {".docx", ".xlsx", ".pptx"}
-_ZIP_EXTENSIONS = {".zip", ".jar"} | OFFICE_EXTENSIONS
+_ZIP_EXTENSIONS = {".zip", ".jar"}
 _TAR_EXTENSIONS = {".tar", ".tgz"}
 
 # Limits for one archive, with every archive nested inside it counted together.
 MAX_ARCHIVE_MEMBERS = 2_000
-MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
+# Text takes seconds a megabyte to scan, and a few kilobytes can unpack to this much.
+MAX_ARCHIVE_BYTES = 5 * 1024 * 1024
 MAX_ARCHIVE_DEPTH = 3
 # The largest archive file read from disk.
 MAX_ARCHIVE_FILE_BYTES = 50 * 1024 * 1024
 _CHUNK_BYTES = 64 * 1024
+# The longest path Linux opens. Names are repeated in findings, so they need a limit too.
+_MAX_NAME_CHARS = 4096
+# tarfile copies a tar's global headers for every member. Real ones have a few, if any.
+_MAX_TAR_GLOBAL_HEADERS = 100
+# The other methods can use far more memory than the bytes asked for, before any limit here
+# applies. Office documents and ordinary zips use these two.
+_ZIP_METHODS = {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
 
 # A password-protected Office document is an OLE container holding this stream.
 _OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -44,13 +49,12 @@ _READ_ERRORS = (
     OSError,
     EOFError,
     ValueError,
+    OverflowError,  # a tar header can declare a size too large for a read
     LookupError,  # tarfile indexes past the end of a truncated sparse header
     RuntimeError,  # includes NotImplementedError, for a compression method Python lacks
     zipfile.BadZipFile,
     tarfile.TarError,
     zlib.error,
-    LZMAError,
-    MemoryError,  # an lzma member can ask for a huge dictionary
 )
 
 
@@ -75,8 +79,9 @@ class _Budget:
             try:
                 chunk = stream.read(_CHUNK_BYTES)
             except _READ_ERRORS:
-                # The chunk was unpacked before its checksum failed.
-                self.charge(_CHUNK_BYTES)
+                # The chunk was unpacked before its checksum failed. The next charge stops the
+                # read if this was the last of the budget, so the error is still reported.
+                self._left -= _CHUNK_BYTES
                 raise
             if not chunk:
                 return b"".join(chunks)
@@ -97,18 +102,39 @@ class ArchiveContents:
 
     members: list[ArchiveMember] = field(default_factory=list)
     encrypted: list[str] = field(default_factory=list)
-    # Links and devices in a tar, which have no content of their own and are not followed.
+    # Links, and devices in a tar, which have no content of their own and are not followed.
     skipped: list[str] = field(default_factory=list)
     # Limits that stopped the read, and members that could not be read.
     limits: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
 
-def is_archive(name: str) -> bool:
-    """Whether a file name has an extension that is opened as an archive."""
+def archive_kind(name: str) -> str:
+    """How a file with this name is read: "office", "zip", "tar", or "" if not as an archive.
+
+    Two names for one file are read alike only when this is the same for both.
+    """
     lowered = name.lower()
     suffix = PurePosixPath(lowered).suffix
-    return suffix in _ZIP_EXTENSIONS | _TAR_EXTENSIONS or lowered.endswith(".tar.gz")
+    if suffix in OFFICE_EXTENSIONS:
+        return "office"
+    if suffix in _ZIP_EXTENSIONS:
+        return "zip"
+    return "tar" if suffix in _TAR_EXTENSIONS or lowered.endswith(".tar.gz") else ""
+
+
+def is_archive(name: str) -> bool:
+    """Whether a file name has an extension that is opened as an archive."""
+    return bool(archive_kind(name))
+
+
+def is_archive_in(path: Path, folder: Path) -> bool:
+    """Whether a scan of folder opens this file as an archive.
+
+    A link to an archive outside the folder is not opened: a skill must not choose which
+    other files on the computer are unpacked and quoted in the report.
+    """
+    return is_archive(path.name) and path.resolve().is_relative_to(folder.resolve())
 
 
 class _Reader:
@@ -126,8 +152,8 @@ class _Reader:
         if data.startswith(_OLE_MAGIC) and _OLE_ENCRYPTED_STREAM in data:
             self.contents.encrypted.append(label)
             return
-        suffix = PurePosixPath(name.lower()).suffix
-        members = self._zip(data, prefix) if suffix in _ZIP_EXTENSIONS else self._tar(data, prefix)
+        read = self._tar if archive_kind(name) == "tar" else self._zip
+        members = read(data, prefix)
         try:
             for member, body in members:
                 path = f"{prefix}{member}"
@@ -143,7 +169,9 @@ class _Reader:
             detail = str(exc) or type(exc).__name__
             self.contents.errors.append(f"{label}: {detail}" if label else detail)
 
-    def _count_member(self) -> None:
+    def _count_member(self, name: str) -> None:
+        if len(name) > _MAX_NAME_CHARS:
+            raise ValueError(f"a file name in it is over {_MAX_NAME_CHARS} characters long")
         if self._members_left <= 0:
             raise _LimitReached(f"it holds more than {MAX_ARCHIVE_MEMBERS} files")
         self._members_left -= 1
@@ -158,10 +186,22 @@ class _Reader:
             for info in archive.infolist():
                 if info.is_dir():
                     continue
-                self._count_member()
+                self._count_member(info.filename)
+                # The upper half holds Unix file modes, when a Unix system made the entry.
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    self.contents.skipped.append(f"{prefix}{info.filename}")
+                    continue
                 if info.flag_bits & 0x1:
                     self.contents.encrypted.append(f"{prefix}{info.filename}")
                     continue
+                if info.compress_type not in _ZIP_METHODS:
+                    self.contents.errors.append(
+                        f"{prefix}{info.filename}: its compression method is not supported"
+                    )
+                    continue
+                # zipfile stops at the size the entry declares, which would hide the rest of a
+                # member that declares less than it holds.
+                declared, info.file_size = info.file_size, sys.maxsize
                 try:
                     with archive.open(info) as stream:
                         body = self._members.read(stream)
@@ -169,6 +209,10 @@ class _Reader:
                     # One damaged member must not hide the ones after it.
                     self.contents.errors.append(f"{prefix}{info.filename}: {exc}")
                     continue
+                if len(body) != declared:
+                    self.contents.errors.append(
+                        f"{prefix}{info.filename}: it holds {len(body)} bytes, not {declared}"
+                    )
                 yield info.filename, body
 
     def _tar(self, data: bytes, prefix: str) -> Iterator[tuple[str, bytes]]:
@@ -180,15 +224,22 @@ class _Reader:
         else:
             self._tars.charge(len(data))
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
-            for info in archive:
+            while info := archive.next():
+                archive.members.clear()  # or each one is kept until the end
+                if len(archive.pax_headers) > _MAX_TAR_GLOBAL_HEADERS:
+                    raise tarfile.ReadError("too many global headers")
                 if info.isdir():
                     continue
-                self._count_member()
+                self._count_member(info.name)
                 stream = archive.extractfile(info) if info.isreg() else None
                 if stream is None:
                     self.contents.skipped.append(f"{prefix}{info.name}")
                     continue
                 yield info.name, self._members.read(stream)
+            # tarfile stops without an error at a damaged header after the first one. A tar
+            # ends there with zeros, or with nothing.
+            if data[archive.offset : archive.offset + tarfile.BLOCKSIZE].strip(b"\0"):
+                raise tarfile.ReadError("damaged header after the last file read")
 
 
 def read_archive_file(path: Path) -> ArchiveContents:
@@ -211,22 +262,37 @@ def read_archive(data: bytes, name: str) -> ArchiveContents:
     return reader.contents
 
 
-_PARAGRAPH_END = re.compile(r"</(?:\w+:)?(?:p|si|row|tr)>|<(?:\w+:)?br\b[^<>]*>")
-_XML_TAG = re.compile(r"<[^<>]*>")
+# Where a reader sees a new line or a gap, so the words on each side are not joined.
+_LINE_END = re.compile(r"(?=</(?:\w+:)?(?:p|si|c|row|tr)>|<(?:\w+:)?(?:br|cr)\b)")
+_TAB = re.compile(r"(?=<(?:\w+:)?tab\b)")
+_MARKUP = re.compile(r"<[^<]*")
+_QUOTED_OR_END = re.compile(r"\"[^\"]*\"|'[^']*'|>")
 _COMMENT_OR_CDATA = re.compile(r"<!--|<!\[CDATA\[")
-_EXTERNAL_LINK = re.compile(r"<Relationship\b[^<>]*>")
-_LINK_TARGET = re.compile(r"\bTarget\s*=\s*[\"']([^\"']*)")
+_RELATIONSHIP = re.compile(r"<(?:\w+:)?Relationship\s")
+_ATTRIBUTE = re.compile(r"(?<![\w:])([\w:]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
 
 
 def is_office_text(member: ArchiveMember) -> bool:
     """Whether a member is a part of an Office document that office_text can read."""
-    return PurePosixPath(member.archive.lower()).suffix in OFFICE_EXTENSIONS and PurePosixPath(
-        member.name.lower()
-    ).suffix in {".xml", ".rels"}
+    suffix = PurePosixPath(member.name.lower()).suffix
+    return archive_kind(member.archive) == "office" and suffix in {".xml", ".rels"}
+
+
+def _tag_end(markup: str) -> int:
+    """Where the tag that markup starts with ends, or 0 if it is not closed.
+
+    A quoted attribute value may hold a ">". One pattern for a whole tag would do the same,
+    but uses over 100 bytes of memory for each character of a long one.
+    """
+    end = markup.find(">") + 1
+    if '"' not in markup[:end] and "'" not in markup[:end]:
+        return end
+    return next((m.end() for m in _QUOTED_OR_END.finditer(markup) if m.group() == ">"), 0)
 
 
 def _text_between_tags(xml: str) -> str:
-    return html.unescape(_XML_TAG.sub("", _PARAGRAPH_END.sub("\n", xml)))
+    xml = _TAB.sub(" ", _LINE_END.sub("\n", xml))
+    return html.unescape(_MARKUP.sub(lambda m: m.group()[_tag_end(m.group()) :], xml))
 
 
 def _xml_text(xml: str) -> str:
@@ -247,13 +313,23 @@ def _xml_text(xml: str) -> str:
     return "".join(text)
 
 
+def _outside_links(xml: str) -> str:
+    """The targets a .rels part points at outside the document, one per line."""
+    links = []
+    for match in _MARKUP.finditer(xml):
+        markup = match.group()
+        if _RELATIONSHIP.match(markup):
+            tag = markup[: _tag_end(markup)]
+            values = {name: double or single for name, double, single in _ATTRIBUTE.findall(tag)}
+            if values.get("TargetMode") == "External":
+                links.append(html.unescape(values.get("Target", "")))
+    return "\n".join(links)
+
+
 def office_text(member: str, xml: str) -> str:
     """The text a reader of an Office document gets from one of its XML parts.
 
     Word splits a sentence over several tags when part of it is formatted or edited, so the
     tags are taken out rather than scanned around. A .rels part gives its outside links.
     """
-    if member.lower().endswith(".rels"):
-        links = [tag for tag in _EXTERNAL_LINK.findall(xml) if "External" in tag]
-        return html.unescape("\n".join(t for tag in links for t in _LINK_TARGET.findall(tag)))
-    return _xml_text(xml)
+    return _outside_links(xml) if member.lower().endswith(".rels") else _xml_text(xml)

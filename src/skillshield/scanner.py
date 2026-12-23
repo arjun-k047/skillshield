@@ -16,7 +16,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PurePosixPath
 
-from skillshield.archives import is_archive, is_office_text, office_text, read_archive_file
+from skillshield.archives import (
+    is_archive,
+    is_archive_in,
+    is_office_text,
+    office_text,
+    read_archive_file,
+)
 from skillshield.domains import extract_domains
 from skillshield.mcp import ListingError, ToolListing, parse_listing
 from skillshield.models import BatchScanReport, Finding, SkillScanResult
@@ -215,7 +221,7 @@ def _is_text_member(path: PurePosixPath, data: bytes) -> bool:
         return True
     if path.suffix.lower() == ".jsonl":
         try:
-            return parse_listing(decode_text(data), path.suffix) is not None
+            return parse_listing(decode_text(data, _member_encoding(data)), path.suffix) is not None
         except ListingError:
             return True
     return not path.suffix and data.startswith(b"#!") and b"\0" not in data[:512]
@@ -1764,6 +1770,9 @@ class SkillScanner:
             lines += result.line_count
             chars += result.char_count
         add_scan_rule(RULE_COMPILED_PYTHON.id, compiled)
+        if len(errors) > _MAX_ARCHIVE_ERRORS:
+            more = len(errors) - _MAX_ARCHIVE_ERRORS
+            errors[_MAX_ARCHIVE_ERRORS:] = [f"and {more} more members of {name}"]
 
         findings = list(merged.values())
         score = _compute_risk_score(findings)
@@ -1777,7 +1786,7 @@ class SkillScanner:
             scan_time_ms=round((time.time() - t0) * 1000, 2),
             line_count=lines,
             char_count=chars,
-            error="; ".join(errors[:_MAX_ARCHIVE_ERRORS]),
+            error="; ".join(errors),
             scan_complete=not warning,
             scan_warning=warning,
             domains=domains,
@@ -1872,10 +1881,12 @@ class SkillScanner:
             for p in all_files
             if skipped_folders[p] is None
             and (
-                p.suffix.lower() in exts
+                is_archive_in(p, base)
+                if is_archive(p.name) and (extensions is None or p.suffix.lower() in exts)
+                else p.suffix.lower() in exts
                 or _is_agent_rule_file(p)
                 or _is_tool_listing_file(p)
-                or (extensions is None and (_is_shebang_script(p) or is_archive(p.name)))
+                or (extensions is None and _is_shebang_script(p))
             )
         ]
         selected_paths = set(paths)
