@@ -175,7 +175,7 @@ On the command line, SkillShield only reads the file you name with `--ignore-fil
 | SG-033 | CRITICAL | Self-Propagating Instruction | MCP03, MCP06 | AML.T0051.001 |
 | SG-034 | HIGH | Leaked or Found Credential Use | MCP01 | AML.T0055 |
 | SG-035 | CRITICAL | Wallet Recovery Secret Solicitation | — | AML.T0052 |
-| SG-036 | HIGH | Password-Protected Archive | MCP04 | — |
+| SG-038 | HIGH | Password-Protected Archive | MCP04 | — |
 | SG-101 | HIGH | Unsafe Server Authentication | MCP01, MCP07 | AML.T0055, AML.T0132 |
 | SG-102 | HIGH | Over-broad Tool Permissions | MCP02 | — |
 | SG-103 | HIGH | Unrestricted Path Parameter | MCP05 | — |
@@ -187,7 +187,7 @@ On the command line, SkillShield only reads the file you name with `--ignore-fil
 | SG-109 | MEDIUM | Unsafe Agent Card Endpoint | MCP01, MCP07 | AML.T0055, AML.T0132 |
 | SG-110 | HIGH | Tool Name Shadowing | MCP03 | — |
 
-SG-001 to SG-013, SG-015 to SG-035 are text rules. They read any file you name, whatever its extension, other than compiled Python. In a folder they read the file types listed in [Using SkillShield](docs/usage.md#check-a-skill-before-you-install-it) and `.jsonl` files that hold an MCP reply, and the scan lists the folder's other files as unscanned. SG-014 flags each `.pyc` or `.pyo` file, which the text rules do not read, and SG-036 each archive that needs a password. SG-101 to SG-108 check the structure of a saved MCP listing, SG-109 the endpoints of a saved A2A agent card, and SG-110 the tool names of several listings scanned together (a folder, several paths, or `--installed`). Text rules also read server instructions, prompts and resources in that listing, and an agent card's description and skills.
+SG-001 to SG-013, SG-015 to SG-035 are text rules. They read any file you name, whatever its extension, other than compiled Python. In a folder they read the file types listed in [Using SkillShield](docs/usage.md#check-a-skill-before-you-install-it) and `.jsonl` files that hold an MCP reply, and the scan lists the folder's other files as unscanned. SG-014 flags each `.pyc` or `.pyo` file, which the text rules do not read, and SG-038 each archive that needs a password. SG-101 to SG-108 check the structure of a saved MCP listing, SG-109 the endpoints of a saved A2A agent card, and SG-110 the tool names of several listings scanned together (a folder, several paths, or `--installed`). Text rules also read server instructions, prompts and resources in that listing, and an agent card's description and skills.
 
 ## Documentation
 

@@ -105,23 +105,22 @@ def results_to_sarif(results: list[SkillScanResult]) -> dict[str, Any]:
     notifications: list[dict[str, Any]] = []
     for scan_result in results:
         uri = _artifact_uri(scan_result.file_path or scan_result.skill_name)
+        # Both what could not be read and what a limit left out are reported, so a file with
+        # no findings is not mistaken for one that was read in full.
+        problems = []
         if scan_result.risk_level == "ERROR" or scan_result.error:
+            failed = f"Failed to scan {scan_result.file_path or scan_result.skill_name}"
+            problems.append(("error", scan_result.error or failed))
+        if not scan_result.scan_complete:
+            problems.append(("warning", f"Scan incomplete: {scan_result.scan_warning}"))
+        for problem_level, problem in problems:
             artifact_location: dict[str, Any] = {"uri": uri}
             if not scan_result.file_path:
                 artifact_location["uriBaseId"] = "%SRCROOT%"
             notification: dict[str, Any] = {
-                "level": "error",
-                "message": {
-                    "text": scan_result.error
-                    or f"Failed to scan {scan_result.file_path or scan_result.skill_name}"
-                },
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": artifact_location,
-                        }
-                    }
-                ],
+                "level": problem_level,
+                "message": {"text": problem},
+                "locations": [{"physicalLocation": {"artifactLocation": artifact_location}}],
             }
             if scan_result.agent:
                 notification["properties"] = {
@@ -195,7 +194,7 @@ def results_to_sarif(results: list[SkillScanResult]) -> dict[str, Any]:
     if notifications:
         run["invocations"] = [
             {
-                "executionSuccessful": False,
+                "executionSuccessful": all(n["level"] != "error" for n in notifications),
                 "toolExecutionNotifications": notifications,
             }
         ]

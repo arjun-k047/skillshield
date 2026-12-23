@@ -154,10 +154,15 @@ def _print_result(result, verbose: bool = False, no_color: bool = False) -> None
     print(f"  Scan time:   {result.scan_time_ms:.1f}ms")
 
     if not result.scan_complete:
-        print(color(f"  Scan incomplete: {result.scan_warning}", "MEDIUM"))
+        print(color(f"  Scan incomplete: {shown(result.scan_warning)}", "MEDIUM"))
+
+    if result.unscanned_members:
+        print(f"  Unscanned ({len(result.unscanned_members)}):")
+        for member in result.unscanned_members:
+            print(f"    {shown(member)}")
 
     if result.error:
-        print(f"  Error: {result.error}")
+        print(f"  Error: {shown(result.error)}")
         # A file can be unreadable as a tool listing and still match text rules.
         if not result.findings:
             return
@@ -352,6 +357,7 @@ def _emit_single(results, args, source: str | None = None) -> int:
             "risk_score": results[0].risk_score,
             **({"error": results[0].error} if results[0].error else {}),
             **({"scan_warning": results[0].scan_warning} if not results[0].scan_complete else {}),
+            **({"unscanned": results[0].unscanned_members} if results[0].unscanned_members else {}),
             "findings": [
                 {
                     "id": f.rule_id,
@@ -376,6 +382,9 @@ def _emit_single(results, args, source: str | None = None) -> int:
         from skillshield.sarif import results_to_sarif
 
         log = results_to_sarif(results)
+        if results[0].unscanned_members:
+            properties = log["runs"][0].setdefault("properties", {})
+            properties["unscanned"] = results[0].unscanned_members
         if source:
             log["runs"][0].setdefault("properties", {})["source"] = source
         print(json.dumps(log, indent=2))
@@ -539,6 +548,7 @@ def _scan_many(targets: list[str], scanner, args) -> int:
         else:
             result = scanner.scan_file(path)
             result.skill_name = target
+            unscanned += [str(path.parent / member) for member in result.unscanned_members]
             scanned.append((result, path))
     # Tool names are compared across every path given, not only within one folder.
     if len(targets) > 1:

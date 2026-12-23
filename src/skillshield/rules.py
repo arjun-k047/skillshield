@@ -5529,11 +5529,11 @@ RULE_COMPILED_PYTHON = Rule(
 )
 
 
-# ── SG-036: Password-protected archive (#41) ───────────────────
+# ── SG-038: Password-protected archive (#41) ───────────────────
 
 # Reported by the scanner when it opens an archive, not by a pattern.
 RULE_ENCRYPTED_ARCHIVE = Rule(
-    id="SG-036",
+    id="SG-038",
     name="Password-Protected Archive",
     severity=Severity.HIGH,
     description=(

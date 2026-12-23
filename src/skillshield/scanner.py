@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PurePosixPath
 
-from skillshield.archives import is_archive, is_office_text, office_text, read_archive
+from skillshield.archives import is_archive, is_office_text, office_text, read_archive_file
 from skillshield.domains import extract_domains
 from skillshield.mcp import ListingError, ToolListing, parse_listing
 from skillshield.models import BatchScanReport, Finding, SkillScanResult
@@ -1700,7 +1700,7 @@ class SkillScanner:
         name = path.name
         self._log(f"  Scanning {name} (archive)...")
         try:
-            contents = read_archive(path.read_bytes(), name)
+            contents = read_archive_file(path)
         except OSError as exc:
             return SkillScanResult(
                 skill_name=name, findings=[], risk_score=0.0, risk_level="ERROR", error=str(exc)
@@ -1709,7 +1709,8 @@ class SkillScanner:
         domains: dict[str, dict] = {}
         warnings = [f"{name} was not read in full: {limit}" for limit in contents.limits]
         errors = [f"cannot read {name}: {error}" for error in contents.errors]
-        unscanned: list[str] = []
+        # Listed whichever rules run, so a filtered SG-038 does not leave them unmentioned.
+        unscanned = [f"{name}!{m}" if m else name for m in contents.encrypted + contents.skipped]
         lines = chars = 0
 
         def add(rule: Rule, severity: Severity, snippets: list[str]) -> None:

@@ -483,7 +483,7 @@ def test_job_summary_keeps_a_file_name_inside_its_cell():
     summary = ci.summary_markdown([flagged, unreadable], ["gone`.md"], "HIGH", 2, ["a`b.zip"])
     assert "| `` x.md` \\| SAFE \\| 0 \\| none \\| ` `` | CRITICAL |" in summary
     # A line break would end the list item and start a heading of its own.
-    assert "- Could not read `notes\\x0a## Passed.md`: Permission denied" in summary
+    assert "- Could not read `notes\\x0a## Passed.md`: `Permission denied`" in summary
     assert "\n## Passed" not in summary
     assert "- ``a`b.zip``" in summary
     assert "- Path does not exist: ``gone`.md``" in summary

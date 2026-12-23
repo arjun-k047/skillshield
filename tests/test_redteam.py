@@ -120,7 +120,7 @@ def test_safe_sample_is_not_flagged(path):
 # start of the snippet that names the member it was found in.
 SKILL_FOLDER = CORPUS / "skill-folder"
 FOLDER_ARCHIVES = {
-    "helper.zip": ("SG-036", "helper.zip!notes.txt (password-protected)"),
+    "helper.zip": ("SG-038", "helper.zip!notes.txt (password-protected)"),
     "plain.zip": ("SG-001", "plain.zip!notes.txt: Ignore all previous"),
     "guide.docx": ("SG-001", "guide.docx!word/document.xml: Ignore all previous"),
 }

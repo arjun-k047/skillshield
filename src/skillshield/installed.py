@@ -138,7 +138,7 @@ class _CandidateFile:
     entry_suffix: str
     resolved_path: Path
     is_compiled: bool
-    priority: tuple[bool, bool, int, int, int]
+    priority: tuple[bool, bool, bool, int, int, int]
 
 
 @dataclass
@@ -717,7 +717,7 @@ def scan_installed(
                 )
             if is_file:
                 resolved = _resolve_path(loc.path)
-                priority = (False, not loc.path.is_symlink(), loc.scope_rank, 0, -loc_idx)
+                priority = (False, False, not loc.path.is_symlink(), loc.scope_rank, 0, -loc_idx)
                 existing = chosen_files.get(resolved)
                 if existing is None or priority > existing.priority:
                     chosen_files[resolved] = _CandidateFile(
@@ -775,16 +775,18 @@ def scan_installed(
                     entry_ext in COMPILED_PYTHON_EXTENSIONS
                     or resolved_ext in COMPILED_PYTHON_EXTENSIONS
                 )
+                # An archive's extension can be on a link to it, as with compiled Python.
+                archive = exts is SKILL_EXTENSIONS and (
+                    is_archive(entry_path.name) or is_archive(resolved_path.name)
+                )
                 is_scannable = not is_compiled and (
-                    entry_ext in exts
+                    archive
+                    or entry_ext in exts
                     or resolved_ext in exts
                     or _is_agent_rule_file(entry_path)
                     or _is_agent_rule_file(resolved_path)
                     or _is_tool_listing_file(resolved_path)
-                    or (
-                        exts is SKILL_EXTENSIONS
-                        and (_is_shebang_script(resolved_path) or is_archive(resolved_path.name))
-                    )
+                    or (exts is SKILL_EXTENSIONS and _is_shebang_script(resolved_path))
                 )
 
                 if not is_scannable and not is_compiled:
@@ -799,6 +801,7 @@ def scan_installed(
                     skill_name = rel.parts[0] if len(rel.parts) > 1 else rel.name
                 priority = (
                     is_compiled,
+                    archive,
                     not via_symlink,
                     loc.scope_rank,
                     len(skill_root.parts),
@@ -856,6 +859,8 @@ def scan_installed(
                 if item.entry_suffix in COMPILED_PYTHON_EXTENSIONS
                 else item.resolved_path
             )
+        elif is_archive(item.entry_path.name) and not is_archive(item.resolved_path.name):
+            scan_target = item.entry_path
         else:
             scan_target = item.resolved_path
         active_scanner._log(
@@ -1015,6 +1020,10 @@ def format_installed_text(
                         lines.append(
                             f"      {path} "
                             f"({paint(res.risk_level, res.risk_level)}, score={res.risk_score:.0f})"
+                        )
+                    if not res.scan_complete:
+                        lines.append(
+                            f"        {paint('Scan incomplete:', 'MEDIUM')} {shown(res.scan_warning)}"
                         )
                     for finding in res.findings:
                         sev = finding.severity.value.upper()

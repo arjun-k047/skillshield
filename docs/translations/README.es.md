@@ -177,7 +177,7 @@ En la línea de comandos, SkillShield solo lee el archivo que indicas con `--ign
 | SG-033 | CRITICAL | Self-Propagating Instruction |
 | SG-034 | HIGH | Leaked or Found Credential Use |
 | SG-035 | CRITICAL | Wallet Recovery Secret Solicitation |
-| SG-036 | HIGH | Password-Protected Archive |
+| SG-038 | HIGH | Password-Protected Archive |
 | SG-101 | HIGH | Unsafe Server Authentication |
 | SG-102 | HIGH | Over-broad Tool Permissions |
 | SG-103 | HIGH | Unrestricted Path Parameter |
@@ -191,7 +191,7 @@ En la línea de comandos, SkillShield solo lee el archivo que indicas con `--ign
 
 Los nombres de las reglas se dejan en inglés, tal como los muestra el comando `skillshield rules`.
 
-SG-001 a SG-013 y SG-015 a SG-035 son reglas de texto. Leen cualquier archivo que indiques, sea cual sea su extensión, salvo Python compilado. En una carpeta leen los tipos de archivo listados en [Using SkillShield](../usage.md#check-a-skill-before-you-install-it) y los archivos `.jsonl` que contienen una respuesta MCP, y el escaneo lista los demás archivos de la carpeta como no escaneados. SG-014 marca cada archivo `.pyc` o `.pyo`, que las reglas de texto no leen, y SG-036 cada archivo comprimido protegido con contraseña. SG-101 a SG-108 comprueban la estructura de un listado MCP guardado, y SG-109 los endpoints de una tarjeta de agente A2A guardada. Las reglas de texto también leen las instrucciones del servidor, los prompts y los recursos de ese listado, y la descripción y las skills de una tarjeta de agente.
+SG-001 a SG-013 y SG-015 a SG-035 son reglas de texto. Leen cualquier archivo que indiques, sea cual sea su extensión, salvo Python compilado. En una carpeta leen los tipos de archivo listados en [Using SkillShield](../usage.md#check-a-skill-before-you-install-it) y los archivos `.jsonl` que contienen una respuesta MCP, y el escaneo lista los demás archivos de la carpeta como no escaneados. SG-014 marca cada archivo `.pyc` o `.pyo`, que las reglas de texto no leen, y SG-038 cada archivo comprimido protegido con contraseña. SG-101 a SG-108 comprueban la estructura de un listado MCP guardado, y SG-109 los endpoints de una tarjeta de agente A2A guardada. Las reglas de texto también leen las instrucciones del servidor, los prompts y los recursos de ese listado, y la descripción y las skills de una tarjeta de agente.
 
 ## Documentación
 
