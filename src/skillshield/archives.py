@@ -178,12 +178,24 @@ class _Reader:
             detail = str(exc) or type(exc).__name__
             self.contents.errors.append(f"{label}: {detail}" if label else detail)
 
-    def _count_member(self, name: str) -> None:
-        if len(name) > _MAX_NAME_CHARS:
-            raise ValueError(f"a file name in it is over {_MAX_NAME_CHARS} characters long")
+    def _count_member(self, prefix: str, name: str) -> bool:
+        """Count a member towards the limit. False if its name is too long to report."""
         if self._members_left <= 0:
             raise _LimitReached(f"it holds more than {MAX_ARCHIVE_MEMBERS} files")
         self._members_left -= 1
+        if len(name) <= _MAX_NAME_CHARS:
+            return True
+        # Left out by itself, so a long name does not hide the members after it.
+        where = f"{prefix.rstrip('!')}: " if prefix else ""
+        self.contents.errors.append(
+            f"{where}a file name in it is over {_MAX_NAME_CHARS} characters long"
+        )
+        return False
+
+    def finish(self) -> None:
+        """Report a size limit that a failed read used up when no other read came after it."""
+        self._members.charge(0)
+        self._tars.charge(0)
 
     def _zip(self, data: bytes, prefix: str) -> Iterator[tuple[str, bytes]]:
         # zipfile builds an object for every directory entry when it opens the archive, so
@@ -195,7 +207,8 @@ class _Reader:
             for info in archive.infolist():
                 if info.is_dir():
                     continue
-                self._count_member(info.filename)
+                if not self._count_member(prefix, info.filename):
+                    continue
                 # The upper half holds Unix file modes, when a Unix system made the entry.
                 if stat.S_ISLNK(info.external_attr >> 16):
                     self.contents.skipped.append(f"{prefix}{info.filename}")
@@ -239,7 +252,8 @@ class _Reader:
                     raise tarfile.ReadError("too many global headers")
                 if info.isdir():
                     continue
-                self._count_member(info.name)
+                if not self._count_member(prefix, info.name):
+                    continue
                 stream = archive.extractfile(info) if info.isreg() else None
                 if stream is None:
                     self.contents.skipped.append(f"{prefix}{info.name}")
@@ -266,6 +280,7 @@ def read_archive(data: bytes, name: str) -> ArchiveContents:
     reader = _Reader()
     try:
         reader.read(data, name, "", 1)
+        reader.finish()
     except _LimitReached as exc:
         reader.contents.limits.append(str(exc))
     return reader.contents

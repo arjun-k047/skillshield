@@ -396,6 +396,7 @@ def test_a_read_error_is_reported_when_it_uses_up_the_size_limit(monkeypatch):
     contents = archives.read_archive(bytes(data), "a.zip")
     assert [m.name for m in contents.members] == ["1.txt"]
     assert len(contents.errors) == 1 and "2.txt" in contents.errors[0]
+    assert len(contents.limits) == 1, "no read came after it, but the limit was still reached"
 
 
 def test_failed_reads_stop_at_the_size_limit(monkeypatch):
@@ -427,7 +428,20 @@ def test_an_archive_in_a_rules_folder_is_opened_whatever_the_filter(tmp_path):
 def test_a_very_long_name_is_not_repeated_for_every_member(tmp_path):
     long = _pax(b"g", [("path", "a" * 4097)])
     result = _scan(tmp_path, "a.tar", long + _tar({"a.txt": SAFE, "b.txt": SAFE}))
-    assert result.error == "cannot read a.tar: a file name in it is over 4096 characters long"
+    message = "cannot read a.tar: a file name in it is over 4096 characters long"
+    assert result.error == f"{message}; {message}"
+
+
+@pytest.mark.parametrize("kind, make", [("zip", _zip), ("tar", _tar)])
+def test_a_very_long_name_does_not_hide_the_files_after_it(tmp_path, kind, make):
+    result = _scan(tmp_path, f"a.{kind}", make({"a" * 5000: SAFE, "notes.txt": ATTACK}))
+    assert result.risk_level == "ERROR"
+    assert "SG-001" in _rules(result)
+    # The same inside another archive, which the error names.
+    inner = make({"a" * 5000: SAFE, "notes.txt": ATTACK})
+    result = _scan(tmp_path, "outer.zip", _zip({f"b.{kind}": inner}))
+    assert result.error.startswith(f"cannot read outer.zip: b.{kind}: a file name in it is over")
+    assert "SG-001" in _rules(result)
 
 
 def test_files_after_a_password_protected_one_are_read(tmp_path):
